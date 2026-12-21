@@ -140,6 +140,7 @@ void bind_sums_products_differences(py::module_& math) {
              py::arg("a"), py::arg("axis"), py::arg("keepdims"), py::arg("dtype") = py::none());
     math.def("nansum", py::overload_cast<const NPUArray&>(&Nansum), py::arg("a"));
     math.def("cumprod", &Cumprod, py::arg("a"), py::arg("axis"), py::arg("dtype") = py::none());
+    math.def("diff", &Diff, py::arg("a"), py::arg("axis"));
     math.def("cumsum", &Cumsum, py::arg("a"), py::arg("axis"), py::arg("dtype") = py::none());
     math.def("nancumprod", &Nancumprod, py::arg("a"), py::arg("axis"), py::arg("dtype") = py::none());
     math.def("nancumsum", &Nancumsum, py::arg("a"), py::arg("axis"), py::arg("dtype") = py::none());

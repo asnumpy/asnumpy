@@ -46,4 +46,8 @@ NPUArray Nancumprod(const NPUArray& a, int64_t axis, std::optional<py::dtype> dt
 NPUArray Nancumsum(const NPUArray& a, int64_t axis, std::optional<py::dtype> dtype = std::nullopt);
 
 NPUArray Cross(const NPUArray& a, const NPUArray& b, int64_t axis);
+
+/** Compute one forward difference along an axis, preserving the input dtype. */
+NPUArray Diff(const NPUArray& a, int64_t axis);
+
 } // namespace asnumpy

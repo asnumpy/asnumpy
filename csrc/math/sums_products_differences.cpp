@@ -14,11 +14,16 @@
  * limitations under the License.
  *****************************************************************************/
 
+#include <asnumpy/logic/logic.hpp>
+#include <asnumpy/math/arithmetic_operations.hpp>
 #include <asnumpy/math/sums_products_differences.hpp>
 #include <asnumpy/utils/acl_executor.hpp>
 #include <asnumpy/utils/acl_resource.hpp>
+#include <asnumpy/utils/byte_view.hpp>
 #include <asnumpy/utils/npu_array.hpp>
+#include <asnumpy/utils/shape_check.hpp>
 #include <asnumpy/utils/status_handler.hpp>
+#include <aclnnop/aclnn_slice.h>
 
 #include <acl/acl.h>
 #include <aclnn/aclnn_base.h>
@@ -519,4 +524,35 @@ NPUArray Cross(const NPUArray& a, const NPUArray& b, int64_t axis) {
     LOG_INFO("aclnnLinalgCross completed");
     return result;
 }
+
+NPUArray Diff(const NPUArray& a, int64_t axis) {
+    axis = detail::NormalizeAxes({axis}, a.shape.size(), "diff").front();
+    auto shape = a.shape;
+    shape[axis] = std::max<int64_t>(0, shape[axis] - 1);
+    if (a.tensorSize == 0 || !shape[axis]) {
+        return NPUArray(shape, a.aclDtype);
+    }
+    const bool use_bytes = a.aclDtype == ACL_DOUBLE || a.aclDtype == ACL_COMPLEX64 || a.aclDtype == ACL_COMPLEX128 ||
+                           a.aclDtype == ACL_INT16;
+    const auto input_view = detail::ByteView(a, use_bytes);
+    auto slice = [&](int64_t start) {
+        NPUArray out(shape, a.aclDtype);
+        uint64_t bytes = 0;
+        aclOpExecutor* executor = nullptr;
+        const auto output_view = detail::ByteView(out, use_bytes);
+        ACLNN_CHECK(aclnnSliceGetWorkspaceSize(use_bytes ? input_view.get() : a.tensorPtr, axis, start,
+                                               start + shape[axis], 1, use_bytes ? output_view.get() : out.tensorPtr,
+                                               &bytes, &executor),
+                    "aclnnSliceGetWorkspaceSize");
+        AclWorkspace workspace(bytes);
+        ACLNN_CHECK(aclnnSlice(workspace.get(), bytes, executor, nullptr), "aclnnSlice");
+        ACL_RT_CHECK(aclrtSynchronizeDevice(), "aclnnSlice: aclrtSynchronizeDevice");
+        return out;
+    };
+    auto next = slice(1);
+    auto prev = slice(0);
+    // Boolean differences report transitions, not arithmetic subtraction.
+    return a.aclDtype == ACL_BOOL ? not_equal(next, prev) : Subtract(next, prev);
+}
+
 } // namespace asnumpy

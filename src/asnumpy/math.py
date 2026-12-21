@@ -15,6 +15,8 @@
 # *****************************************************************************
 
 
+import operator
+
 import numpy as np
 
 from ._core.math import (
@@ -80,6 +82,7 @@ from ._core.math import (
 from ._core.math import (
     degrees as _degrees,
 )
+from ._core.math import diff as _diff
 from ._core.math import (
     divide as _divide,
 )
@@ -274,7 +277,7 @@ from ._core.math import (
 )
 from ._types import ArrayLike, AxisOptional, DTypeLike
 from ._ufunc import create_ufunc as _create_ufunc
-from .utils import _convert_dtype, ndarray
+from .utils import _convert_dtype, _ensure_ndarray, ndarray
 
 
 # Trigonometric functions (ufunc-registered)
@@ -516,6 +519,59 @@ def nansum(
 
 def cumprod(a: ArrayLike, axis: AxisOptional = None, dtype: DTypeLike = None) -> ndarray:
     return ndarray(_cumprod(a, axis, _convert_dtype(dtype)))
+
+
+def diff(a: ArrayLike, n: int = 1, axis: int = -1, prepend=None, append=None) -> ndarray:
+    """Compute consecutive differences on the NPU along the specified axis.
+
+    A scalar boundary expands along the remaining axes. Array boundaries
+    must match the input shape except along the difference axis.
+    """
+    n = operator.index(n)
+    if n < 0:
+        raise ValueError("order must be non-negative")
+    result = _ensure_ndarray(a)
+    if n == 0:
+        return result
+    if result.ndim == 0:
+        raise ValueError("diff requires input that is at least one dimensional")
+    axis = operator.index(axis)
+    if not -result.ndim <= axis < result.ndim:
+        raise np.exceptions.AxisError(axis, ndim=result.ndim)
+    axis %= result.ndim
+    if prepend is not None or append is not None:
+        from .array import concatenate, zeros
+
+        shape = list(result.shape)
+        shape[axis] = 1
+
+        def boundary(value):
+            x = _ensure_ndarray(value)
+            if x.ndim:
+                return x
+            # Broadcast a typed scalar tensor, preserving half and complex
+            # values that cannot be passed through a host fill scalar.
+            if 0 in shape:
+                return ndarray(shape, x.dtype)
+            base = zeros(shape, dtype=np.float32).astype(x.dtype, copy=False)
+            if x.dtype.kind == "b":
+                from .logic import logical_or
+
+                return logical_or(base, x)
+            return base + x
+
+        parts = [result]
+        if prepend is not None:
+            parts.insert(0, boundary(prepend))
+        if append is not None:
+            parts.append(boundary(append))
+        dtype = np.result_type(*(part.dtype for part in parts))
+        result = concatenate([part.astype(dtype, copy=False) for part in parts], axis=axis)
+    for _ in range(n):
+        if not result.shape[axis]:
+            break
+        result = ndarray(_diff(result, axis))
+    return result
 
 
 def cumsum(a: ArrayLike, axis: AxisOptional = None, dtype: DTypeLike = None) -> ndarray:
