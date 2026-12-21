@@ -18,10 +18,12 @@
 #include <asnumpy/utils/acl_executor.hpp>
 #include <asnumpy/utils/acl_resource.hpp>
 #include <asnumpy/utils/npu_array.hpp>
+#include <asnumpy/utils/shape_check.hpp>
 #include <asnumpy/utils/status_handler.hpp>
 
 #include <acl/acl.h>
 #include <aclnn/aclnn_base.h>
+#include <aclnnop/aclnn_argmax.h>
 #include <aclnnop/aclnn_sort.h>
 
 #include <fmt/core.h>
@@ -29,6 +31,37 @@
 #include <stdexcept>
 
 namespace asnumpy {
+
+namespace {
+
+template <typename Prepare, typename Execute>
+NPUArray ArgReduce(const NPUArray& a, int64_t axis, bool keepdims, const char* name, const std::string& op,
+                   Prepare prepare, Execute execute) {
+    auto shape = a.shape;
+    axis = detail::NormalizeAxes({axis}, shape.size(), name).front();
+    if (shape[axis] == 0) {
+        throw std::invalid_argument(fmt::format("attempt to get {} of an empty sequence", name));
+    }
+    if (keepdims) {
+        shape[axis] = 1;
+    } else {
+        shape.erase(shape.begin() + axis);
+    }
+    NPUArray result(shape, ACL_INT64);
+    if (result.tensorSize == 0) {
+        return result;
+    }
+    uint64_t bytes = 0;
+    aclOpExecutor* executor = nullptr;
+    auto error = prepare(a.tensorPtr, axis, keepdims, result.tensorPtr, &bytes, &executor);
+    ACLNN_CHECK(error, op + "GetWorkspaceSize");
+    AclWorkspace workspace(bytes);
+    ACLNN_CHECK(execute(workspace.get(), bytes, executor, nullptr), op);
+    ACL_RT_CHECK(aclrtSynchronizeDevice(), op + ": aclrtSynchronizeDevice");
+    return result;
+}
+
+} // namespace
 
 NPUArray Sort(const NPUArray& a, int axis, bool stable) {
     LOG_DEBUG("aclnnSort start: input_shape={}, tensorSize={}, aclDtype={}, axis={}", detail::FormatShape(a.shape),
@@ -48,6 +81,10 @@ NPUArray Sort(const NPUArray& a, int axis, bool stable) {
     ACL_RT_CHECK(error, "aclrtSynchronizeDevice");
     LOG_INFO("aclnnSort completed");
     return result;
+}
+
+NPUArray ArgMax(const NPUArray& a, int64_t axis, bool keepdims) {
+    return ArgReduce(a, axis, keepdims, "argmax", "aclnnArgMax", aclnnArgMaxGetWorkspaceSize, aclnnArgMax);
 }
 
 } // namespace asnumpy
