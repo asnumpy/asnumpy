@@ -14,7 +14,9 @@
  * limitations under the License.
  *****************************************************************************/
 
+#include <asnumpy/dtypes/promote.hpp>
 #include <asnumpy/linalg/product.hpp>
+#include <asnumpy/math/arithmetic_operations.hpp>
 #include <asnumpy/utils/acl_executor.hpp>
 #include <asnumpy/utils/acl_resource.hpp>
 #include <asnumpy/utils/npu_array.hpp>
@@ -30,7 +32,6 @@
 #include "aclnnop/aclnn_dot.h"
 #include "aclnnop/aclnn_flatten.h"
 #include "aclnnop/aclnn_mm.h"
-#include "aclnnop/aclnn_mul.h"
 
 using namespace asnumpy;
 
@@ -470,57 +471,11 @@ NPUArray inner(const NPUArray& a, const NPUArray& b) {
  * @brief Compute the outer product of two arrays.
  */
 NPUArray outer(const NPUArray& a, const NPUArray& b) {
-    LOG_DEBUG("aclnnMul start: a_shape={}, b_shape={}, aclDtype={}", detail::FormatShape(a.shape),
-              detail::FormatShape(b.shape), AclDtypeName(a.aclDtype));
-    py::dtype dtype = a.dtype;
-    // Step 1: flatten a -> (m, 1) - bug: aclnnFlatten cannot expand to (m, 1) format
-    auto a_flat = NPUArray({static_cast<int64_t>(a.tensorSize), 1}, a.aclDtype);
-    {
-        uint64_t ws = 0;
-        aclOpExecutor* exec = nullptr;
-        auto err = aclnnFlattenGetWorkspaceSize(a.tensorPtr, 1, a_flat.tensorPtr, &ws, &exec);
-        ACLNN_CHECK(err, "aclnnFlattenGetWorkspaceSize");
-
-        AclWorkspace workspace(ws);
-
-        err = aclnnFlatten(workspace.get(), ws, exec, nullptr);
-        ACLNN_CHECK(err, "aclnnFlatten");
+    const auto rows = static_cast<int64_t>(a.tensorSize);
+    const auto cols = static_cast<int64_t>(b.tensorSize);
+    if (rows == 0 || cols == 0) {
+        return NPUArray({rows, cols}, ResultType(a.aclDtype, b.aclDtype));
     }
-
-    // Step 2: flatten b -> (1, n)
-    auto b_flat = NPUArray({1, static_cast<int64_t>(b.tensorSize)}, b.aclDtype);
-    {
-        uint64_t ws = 0;
-        aclOpExecutor* exec = nullptr;
-        auto err = aclnnFlattenGetWorkspaceSize(b.tensorPtr, 0, b_flat.tensorPtr, &ws, &exec);
-        ACLNN_CHECK(err, "aclnnFlattenGetWorkspaceSize");
-
-        AclWorkspace workspace(ws);
-
-        err = aclnnFlatten(workspace.get(), ws, exec, nullptr);
-        ACLNN_CHECK(err, "aclnnFlatten");
-    }
-
-    // Step 3: elementwise multiply (m,1) * (1,n) -> (m,n)
-    std::vector<int64_t> out_shape = {static_cast<int64_t>(a.tensorSize), static_cast<int64_t>(b.tensorSize)};
-
-    NPUArray out(out_shape, dtype);
-
-    {
-        uint64_t ws = 0;
-        aclOpExecutor* exec = nullptr;
-        auto err = aclnnMulGetWorkspaceSize(a_flat.tensorPtr, b_flat.tensorPtr, out.tensorPtr, &ws, &exec);
-        ACLNN_CHECK(err, "aclnnMulGetWorkspaceSize");
-
-        AclWorkspace workspace(ws);
-
-        err = aclnnMul(workspace.get(), ws, exec, nullptr);
-        ACLNN_CHECK(err, "aclnnMul");
-    }
-
-    auto err = aclrtSynchronizeDevice();
-    ACL_RT_CHECK(err, "aclrtSynchronizeDevice");
-
-    LOG_INFO("aclnnMul completed");
-    return out;
+    // Reshape creates views. Multiply handles broadcasting and dtype promotion.
+    return Multiply(a.Reshape({rows, 1}), b.Reshape({1, cols}));
 }

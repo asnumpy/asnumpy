@@ -84,18 +84,5 @@ NPUArray vdot(const NPUArray& a, const NPUArray& b);
  */
 NPUArray inner(const NPUArray& a, const NPUArray& b);
 
-/**
- * @brief Compute the outer product of two arrays.
- *
- * Both input arrays are flattened to 2D using aclnnFlatten:
- * - 'a' transformed to shape (m, 1) using axis = 1
- * - 'b' transformed to shape (1, n) using axis = 0
- * Then, element-wise multiplication yields an output of shape (m, n).
- *
- * @param a First input array.
- * @param b Second input array.
- * @param dtype Target numpy dtype for the output array.
- * @return NPUArray Result of the outer product with shape (a.size, b.size).
- * @throws std::runtime_error If ACL operation fails.
- */
+/** Return the broadcast product of the flattened inputs as a column and a row. */
 NPUArray outer(const NPUArray& a, const NPUArray& b);
