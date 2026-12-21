@@ -27,4 +27,8 @@
 namespace asnumpy {
 NPUArray Mean(const NPUArray& a, int64_t axis, bool keepdims, std::optional<py::dtype> dtype = std::nullopt);
 py::object Mean(const NPUArray& a, std::optional<py::dtype> dtype = std::nullopt);
+
+/** Compute standard deviations over the given axes using the requested degrees of freedom. */
+NPUArray Std(const NPUArray& a, const std::vector<int64_t>& axes, int64_t correction, bool keepdims);
+
 } // namespace asnumpy

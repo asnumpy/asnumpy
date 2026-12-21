@@ -20,10 +20,13 @@
 #include <asnumpy/utils/npu_array.hpp>
 #include <asnumpy/utils/status_handler.hpp>
 
+#include <asnumpy/utils/shape_check.hpp>
 #include <acl/acl.h>
 #include <aclnn/aclnn_base.h>
 #include <aclnnop/aclnn_flatten.h>
 #include <aclnnop/aclnn_mean.h>
+#include <aclnnop/aclnn_std.h>
+#include <memory>
 
 #include <cmath>
 #include <cstdint>
@@ -130,4 +133,38 @@ py::object Mean(const NPUArray& a, std::optional<py::dtype> dtype) {
     LOG_INFO("aclnnMean completed");
     return result.ToNumpy()[py::int_(0)];
 }
+
+NPUArray Std(const NPUArray& a, const std::vector<int64_t>& axes, int64_t correction, bool keepdims) {
+    const auto dims = detail::NormalizeAxes(axes, a.shape.size(), "std");
+    if (dims.empty()) {
+        throw std::invalid_argument("std: expected at least one reduction axis");
+    }
+    auto shape = a.shape;
+    for (auto it = dims.rbegin(); it != dims.rend(); ++it) {
+        if (keepdims) {
+            shape[*it] = 1;
+        } else {
+            shape.erase(shape.begin() + *it);
+        }
+    }
+    NPUArray result(shape, a.aclDtype);
+    if (!result.tensorSize) {
+        return result;
+    }
+    std::unique_ptr<aclIntArray, decltype(&aclDestroyIntArray)> axis_array(aclCreateIntArray(dims.data(), dims.size()),
+                                                                           aclDestroyIntArray);
+    if (!axis_array) {
+        throw std::runtime_error("std: failed to create reduction axes");
+    }
+    uint64_t bytes = 0;
+    aclOpExecutor* executor = nullptr;
+    ACLNN_CHECK(aclnnStdGetWorkspaceSize(a.tensorPtr, axis_array.get(), correction, keepdims, result.tensorPtr, &bytes,
+                                         &executor),
+                "aclnnStdGetWorkspaceSize");
+    AclWorkspace workspace(bytes);
+    ACLNN_CHECK(aclnnStd(workspace.get(), bytes, executor, nullptr), "aclnnStd");
+    ACL_RT_CHECK(aclrtSynchronizeDevice(), "aclnnStd: aclrtSynchronizeDevice");
+    return result;
+}
+
 } // namespace asnumpy
