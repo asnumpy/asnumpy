@@ -399,6 +399,73 @@ def test_matmul_empty(xp, dtype):
     return xp.matmul(a, b)
 
 
+@pytest.mark.parametrize(
+    "left,right",
+    [
+        ((5,), (5,)),
+        ((5,), (5, 3)),
+        ((2, 5), (5,)),
+        ((5,), (2, 5, 1)),
+        ((2, 1, 5), (5,)),
+        ((4, 5), (5, 3)),
+        ((2, 1, 4, 5), (1, 3, 5, 2)),
+        ((0, 4, 5), (1, 5, 2)),
+        ((4, 0), (0, 3)),
+        ((0,), (0,)),
+    ],
+)
+@pytest.mark.parametrize("dtype", [numpy.float16, numpy.float32])
+def test_matmul_stays_on_device(monkeypatch, left, right, dtype):
+    rng = numpy.random.default_rng(42)
+    a, b = (rng.normal(size=shape).astype(dtype) for shape in (left, right))
+    expected = numpy.matmul(a, b)
+    x, y = asnumpy.asarray(a), asnumpy.asarray(b)
+
+    def fail(*args, **kwargs):
+        pytest.fail("matmul used the host path")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(asnumpy.ndarray, "to_numpy", fail)
+        guard.setattr(numpy, "matmul", fail)
+        result = asnumpy.matmul(x, y)
+
+    assert isinstance(result, asnumpy.ndarray)
+    assert result.shape == expected.shape
+    assert result.dtype == expected.dtype
+    tol = 2e-3 if dtype == numpy.float16 else 1e-5
+    numpy.testing.assert_allclose(result.to_numpy(), expected, rtol=tol, atol=tol)
+
+
+def test_matmul_mixed_inputs(monkeypatch):
+    a = numpy.arange(12, dtype=numpy.float16).reshape(3, 4).T
+    b = numpy.arange(6, dtype=numpy.float32).reshape(3, 2)
+    expected = a @ b
+    x, y = asnumpy.asarray(a), asnumpy.asarray(b)
+    with monkeypatch.context() as guard:
+        guard.setattr(asnumpy.ndarray, "to_numpy", lambda *_: pytest.fail("device readback"))
+        results = [x @ y, x @ b, a @ y, numpy.matmul(x, y), asnumpy.matmul(a, b)]
+    for result in results:
+        assert result.dtype == expected.dtype
+        numpy.testing.assert_array_equal(result.to_numpy(), expected)
+
+
+@pytest.mark.parametrize(
+    "left,right",
+    [((), (2,)), ((2,), ()), ((2,), (3,)), ((2, 3), (2, 2)), ((2, 0, 3), (3, 3, 1))],
+)
+def test_matmul_invalid_shapes(left, right):
+    with pytest.raises(ValueError):
+        asnumpy.matmul(numpy.empty(left, numpy.float32), numpy.empty(right, numpy.float32))
+
+
+def test_matmul_integer_precision():
+    a = numpy.array([[2**40 + 1, 2]], dtype=numpy.int64)
+    b = numpy.array([3, 4], dtype=numpy.int64)
+    result = asnumpy.matmul(asnumpy.asarray(a), asnumpy.asarray(b))
+    assert result.dtype == numpy.int64
+    numpy.testing.assert_array_equal(result.to_numpy(), a @ b)
+
+
 # ==========================================================================
 # 6. matrix_power 矩阵幂测试
 # ==========================================================================

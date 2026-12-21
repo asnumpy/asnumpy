@@ -14,6 +14,7 @@
  * limitations under the License.
  *****************************************************************************/
 
+#include <asnumpy/array/basic.hpp>
 #include <asnumpy/linalg/product.hpp>
 #include <asnumpy/utils/acl_executor.hpp>
 #include <asnumpy/utils/acl_resource.hpp>
@@ -37,52 +38,56 @@ using namespace asnumpy;
 NPUArray Matmul(const NPUArray& x1, const NPUArray& x2) {
     LOG_DEBUG("aclnnMatmul start: x1_shape={}, x2_shape={}, aclDtype={}", detail::FormatShape(x1.shape),
               detail::FormatShape(x2.shape), AclDtypeName(x1.aclDtype));
-    size_t x1_ndim = x1.shape.size();
-    size_t x2_ndim = x2.shape.size();
-
-    // 1-D × 1-D: inner product → scalar
-    if (x1_ndim == 1 && x2_ndim == 1) {
-        NPUArray out({}, x1.aclDtype);
-        uint64_t ws = 0;
-        aclOpExecutor* exec = nullptr;
-        auto err = aclnnDotGetWorkspaceSize(x1.tensorPtr, x2.tensorPtr, out.tensorPtr, &ws, &exec);
-        ACLNN_CHECK(err, "aclnnDotGetWorkspaceSize");
-        AclWorkspace workspace(ws);
-        err = aclnnDot(workspace.get(), ws, exec, nullptr);
-        ACLNN_CHECK(err, "aclnnDot");
-        err = aclrtSynchronizeDevice();
-        ACL_RT_CHECK(err, "aclrtSynchronizeDevice");
-        LOG_INFO("aclnnMatmul completed");
-        return out;
+    detail::CheckNdimsAtLeast(x1, 1, "matmul");
+    detail::CheckNdimsAtLeast(x2, 1, "matmul");
+    if (x1.aclDtype != x2.aclDtype) {
+        throw std::invalid_argument("matmul() requires operands cast to a common dtype");
+    }
+    const bool left_vector = x1.shape.size() == 1;
+    const bool right_vector = x2.shape.size() == 1;
+    const auto k = x1.shape.back();
+    if (k != x2.shape[x2.shape.size() - (right_vector ? 1 : 2)]) {
+        throw std::invalid_argument("matmul() operands have incompatible core dimensions");
+    }
+    if (left_vector && right_vector) {
+        return k == 0 ? Zeros({}, x1.dtype) : dot(x1, x2);
     }
 
-    // 2-D+ matrix multiplication via aclnnMatmul
-    // x1_ndim - 2 below underflows for mixed 1-D / 2-D+ operands
-    if (x1_ndim < 2 || x2_ndim < 2) {
-        throw std::invalid_argument(
-            "matmul() does not support mixed 1-D / 2-D+ operands; promote 1-D operands to 2-D first");
+    // Promote a vector with a zero-copy view, then remove only the axis we inserted.
+    if (left_vector || right_vector) {
+        auto product = left_vector ? Matmul(x1.Reshape({1, k}), x2) : Matmul(x1, x2.Reshape({k, 1}));
+        auto shape = product.shape;
+        shape.erase(shape.end() - (left_vector ? 2 : 1));
+        return product.Reshape(shape);
     }
-    size_t x1_batch = x1_ndim - 2;
-    size_t x2_batch = x2_ndim - 2;
-    size_t out_batch = std::max(x1_batch, x2_batch);
 
-    std::vector<int64_t> out_shape;
-    for (size_t i = 0; i < out_batch; i++) {
-        ssize_t x1_pos = static_cast<ssize_t>(i) - static_cast<ssize_t>(out_batch - x1_batch);
-        ssize_t x2_pos = static_cast<ssize_t>(i) - static_cast<ssize_t>(out_batch - x2_batch);
-        int64_t d1 = (x1_pos >= 0 && x1_pos < static_cast<ssize_t>(x1_batch)) ? x1.shape[x1_pos] : 1;
-        int64_t d2 = (x2_pos >= 0 && x2_pos < static_cast<ssize_t>(x2_batch)) ? x2.shape[x2_pos] : 1;
-        out_shape.push_back(std::max(d1, d2));
+    const size_t left_batch = x1.shape.size() - 2;
+    const size_t right_batch = x2.shape.size() - 2;
+    std::vector<int64_t> out_shape(std::max(left_batch, right_batch));
+    for (size_t i = 1; i <= out_shape.size(); ++i) {
+        const auto a = i <= left_batch ? x1.shape[left_batch - i] : 1;
+        const auto b = i <= right_batch ? x2.shape[right_batch - i] : 1;
+        if (a != b && a != 1 && b != 1) {
+            throw std::invalid_argument("matmul() batch dimensions cannot be broadcast");
+        }
+        // A singleton broadcast against an empty dimension stays empty.
+        out_shape[out_shape.size() - i] = a == 1 ? b : a;
     }
-    out_shape.push_back(x1.shape[x1_ndim - 2]); // M
-    out_shape.push_back(x2.shape[x2_ndim - 1]); // N
+    out_shape.push_back(x1.shape[left_batch]);
+    out_shape.push_back(x2.shape.back());
+    if (NPUArray::GetShapeSize(out_shape) == 0) {
+        return NPUArray(out_shape, x1.dtype);
+    }
+    if (k == 0) {
+        return Zeros(out_shape, x1.dtype);
+    }
 
-    auto result = NPUArray(out_shape, x1.aclDtype);
-    int8_t use_fp16 = 2;
+    NPUArray result(out_shape, x1.dtype);
+    constexpr int8_t cubeMathType = 0; // KEEP_DTYPE: do not downcast FP32 inputs.
     uint64_t workspaceSize = 0;
-    aclOpExecutor* executor;
-    auto error =
-        aclnnMatmulGetWorkspaceSize(x1.tensorPtr, x2.tensorPtr, result.tensorPtr, use_fp16, &workspaceSize, &executor);
+    aclOpExecutor* executor = nullptr;
+    auto error = aclnnMatmulGetWorkspaceSize(x1.tensorPtr, x2.tensorPtr, result.tensorPtr, cubeMathType, &workspaceSize,
+                                             &executor);
     ACLNN_CHECK(error, "aclnnMatmulGetWorkspaceSize");
     AclWorkspace workspace(workspaceSize);
     error = aclnnMatmul(workspace.get(), workspaceSize, executor, nullptr);

@@ -122,6 +122,16 @@ class ndarray(_ndarray):
     def __rmul__(self, other) -> "ndarray":
         return self._binary_op(other, "multiply", reverse=True)
 
+    def __matmul__(self, other) -> "ndarray":
+        from .linalg.direct import matmul
+
+        return matmul(self, other)
+
+    def __rmatmul__(self, other) -> "ndarray":
+        from .linalg.direct import matmul
+
+        return matmul(other, self)
+
     def __truediv__(self, other) -> "ndarray":
         return self._binary_op(other, "true_divide")
 
@@ -186,6 +196,10 @@ class ndarray(_ndarray):
         name = getattr(ufunc_obj, "__name__", None)
         if name is None:
             return NotImplemented
+
+        # matmul is a generalized ufunc with its own shape and dtype rules.
+        if ufunc_obj is np.matmul and not kwargs:
+            return anp.matmul(*inputs)
 
         func = getattr(anp, name, None)
         if func is None or not hasattr(func, "_ops"):

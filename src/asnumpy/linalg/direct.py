@@ -23,6 +23,9 @@ from .._core import (
     einsum as _einsum,
 )
 from .._core import (
+    matmul as _matmul,
+)
+from .._core import (
     vdot as _vdot,
 )
 from .._types import ArrayLike
@@ -70,7 +73,20 @@ def vdot(a: ArrayLike, b: ArrayLike) -> ndarray:
 
 
 def matmul(x1: ArrayLike, x2: ArrayLike) -> ndarray:
-    return _to_asnumpy_array(np.matmul(_as_host_array(x1), _as_host_array(x2)))
+    """Multiply on the NPU for FP16 and FP32, including broadcast batches and vectors.
+
+    Other result dtypes retain NumPy semantics on the host because 910
+    matrix multiplication cannot represent them without loss of precision.
+    """
+    a = x1 if isinstance(x1, ndarray) else np.asarray(x1)
+    b = x2 if isinstance(x2, ndarray) else np.asarray(x2)
+    dtype = np.result_type(a.dtype, b.dtype)
+    if dtype not in (np.float16, np.float32):
+        return _to_asnumpy_array(np.matmul(_as_host_array(a), _as_host_array(b)))
+
+    left = _ensure_ndarray(a).astype(dtype, copy=False)
+    right = _ensure_ndarray(b).astype(dtype, copy=False)
+    return ndarray(_matmul(left, right))
 
 
 def einsum(subscripts: str, *operands: ArrayLike) -> ndarray:
