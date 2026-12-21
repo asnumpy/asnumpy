@@ -42,7 +42,10 @@ def _to_asnumpy_array(value) -> ndarray:
 
 
 def _requires_fp64_fallback(*arrays: ArrayLike) -> bool:
-    return any(np.asarray(_as_host_array(arr)).dtype == np.float64 for arr in arrays)
+    # Inspect metadata only. Materialize device data only in the FP64 branch.
+    return any(
+        (a.dtype if isinstance(a, ndarray) else np.asarray(a).dtype) == np.float64 for a in arrays
+    )
 
 
 def dot(a: ArrayLike, b: ArrayLike) -> ndarray:
