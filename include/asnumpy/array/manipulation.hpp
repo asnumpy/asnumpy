@@ -77,4 +77,7 @@ NPUArray Squeeze(const NPUArray& array, const std::vector<int64_t>& axes);
  */
 NPUArray ExpandDims(const NPUArray& array, int64_t axis);
 
+/** Circularly shift an array along distinct axes with normalized shifts. */
+NPUArray Roll(const NPUArray& a, const std::vector<int64_t>& shifts, const std::vector<int64_t>& axes);
+
 } // namespace asnumpy

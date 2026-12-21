@@ -15,10 +15,14 @@
  *****************************************************************************/
 
 #include <asnumpy/array/manipulation.hpp>
+#include <asnumpy/utils/acl_resource.hpp>
+#include <asnumpy/utils/byte_view.hpp>
 #include <asnumpy/utils/npu_array.hpp>
 #include <asnumpy/utils/status_handler.hpp>
 
+#include <aclnnop/aclnn_roll.h>
 #include <fmt/format.h>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 
@@ -228,6 +232,36 @@ NPUArray ExpandDims(const NPUArray& array, int64_t axis) {
     std::vector<int64_t> out_shape = array.shape;
     out_shape.insert(out_shape.begin() + norm_axis, 1);
     return array.Reshape(out_shape);
+}
+
+NPUArray Roll(const NPUArray& a, const std::vector<int64_t>& shifts, const std::vector<int64_t>& axes) {
+    if (shifts.size() != axes.size()) {
+        throw std::invalid_argument("roll: shift and axis lengths differ");
+    }
+    if (a.tensorSize == 0 || axes.empty()) {
+        return NPUArray(a);
+    }
+
+    using IntArray = std::unique_ptr<aclIntArray, decltype(&aclDestroyIntArray)>;
+    IntArray offsets(aclCreateIntArray(shifts.data(), shifts.size()), aclDestroyIntArray);
+    IntArray dims(aclCreateIntArray(axes.data(), axes.size()), aclDestroyIntArray);
+    if (!offsets || !dims) {
+        throw std::runtime_error("roll: failed to create axis or shift descriptor");
+    }
+    NPUArray out(a.shape, a.aclDtype);
+    uint64_t bytes = 0;
+    aclOpExecutor* executor = nullptr;
+    const bool use_bytes = a.aclDtype == ACL_DOUBLE || a.aclDtype == ACL_COMPLEX64 || a.aclDtype == ACL_COMPLEX128 ||
+                           a.aclDtype == ACL_UINT16 || a.aclDtype == ACL_UINT64;
+    const auto input_view = detail::ByteView(a, use_bytes);
+    const auto output_view = detail::ByteView(out, use_bytes);
+    ACLNN_CHECK(aclnnRollGetWorkspaceSize(use_bytes ? input_view.get() : a.tensorPtr, offsets.get(), dims.get(),
+                                          use_bytes ? output_view.get() : out.tensorPtr, &bytes, &executor),
+                "aclnnRollGetWorkspaceSize");
+    AclWorkspace workspace(bytes);
+    ACLNN_CHECK(aclnnRoll(workspace.get(), bytes, executor, nullptr), "aclnnRoll");
+    ACL_RT_CHECK(aclrtSynchronizeDevice(), "aclnnRoll: aclrtSynchronizeDevice");
+    return out;
 }
 
 } // namespace asnumpy

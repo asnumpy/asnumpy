@@ -63,6 +63,7 @@ if TYPE_CHECKING:
         linspace,
         ones,
         ones_like,
+        roll,
         squeeze,
         stack,
         vstack,
@@ -227,6 +228,7 @@ _NUMPY_DTYPE_NAMES = {
 
 _LAZY_MAPPING = {
     # .array
+    "roll": ".array",
     "array": ".array",
     "asarray": ".array",
     "asnumpy": ".array",

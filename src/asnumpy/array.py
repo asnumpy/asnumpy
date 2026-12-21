@@ -14,6 +14,9 @@
 # limitations under the License.
 # *****************************************************************************
 
+import operator
+from collections.abc import Sequence
+
 import numpy as np
 from loguru import logger
 
@@ -49,6 +52,9 @@ from ._core.array import (
 )
 from ._core.array import (
     ones_like as _ones_like,
+)
+from ._core.array import (
+    roll as _roll,
 )
 from ._core.array import (
     squeeze as _squeeze,
@@ -255,3 +261,27 @@ def expand_dims(a: ndarray, axis: int) -> ndarray:
     """Insert a new axis of length one at `axis`."""
     logger.debug(f"Expanding dims axis={axis}")
     return ndarray(_expand_dims(a, axis))
+
+
+def roll(
+    a: ArrayLike, shift: int | Sequence[int], axis: int | Sequence[int] | None = None
+) -> ndarray:
+    """Roll along one or more axes, flattening in C order if axis is omitted.
+
+    Repeated axes accumulate their shifts. Only the small shift and axis
+    arguments are broadcast on the host.
+    """
+    x = asarray(a)
+    source = x.ravel() if axis is None else x
+    pairs = np.broadcast(shift, 0 if axis is None else axis)
+    if pairs.ndim > 1:
+        raise ValueError("shift and axis must be scalars or one-dimensional sequences")
+    offsets: dict[int, int] = {}
+    for delta, dim in pairs:
+        dim = operator.index(dim)
+        if not -source.ndim <= dim < source.ndim:
+            raise np.exceptions.AxisError(dim, ndim=source.ndim)
+        dim %= source.ndim
+        offsets[dim] = (offsets.get(dim, 0) + operator.index(delta)) % (source.shape[dim] or 1)
+    moved = ndarray(_roll(source, list(offsets.values()), list(offsets)))
+    return moved.reshape(x.shape) if axis is None else moved
