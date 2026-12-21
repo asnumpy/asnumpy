@@ -14,6 +14,8 @@
 # limitations under the License.
 # *****************************************************************************
 
+import numpy as np
+
 from ._core.logic import (
     all as _all,
 )
@@ -62,6 +64,8 @@ from ._core.logic import (
 from ._core.logic import (
     not_equal as _not_equal,
 )
+from ._core.logic import where as _where
+from ._core.logic import where_indices as _where_indices
 from ._types import ArrayLike, AxisLike, DTypeLike
 from ._ufunc import create_ufunc as _create_ufunc
 from .utils import _convert_dtype, _ensure_ndarray, ndarray
@@ -170,3 +174,41 @@ equal = _create_ufunc(
 
 def not_equal(x1: ArrayLike, x2: ArrayLike, dtype: DTypeLike = None) -> ndarray:
     return ndarray(_not_equal(x1, x2, _convert_dtype(dtype)))
+
+
+_MISSING = object()
+
+
+def where(condition: ArrayLike, x=_MISSING, y=_MISSING, /) -> ndarray | tuple[ndarray, ...]:
+    """Select broadcast values, or return a tuple of device index arrays.
+
+    With only a condition, coordinates follow C order. With three inputs,
+    the output dtype follows NumPy promotion, including Python scalars.
+    """
+    if (x is _MISSING) != (y is _MISSING):
+        raise ValueError("either both or neither of x and y should be given")
+    if x is None or y is None:
+        raise TypeError("where does not support object arrays")
+    mask = _ensure_ndarray(condition)
+    if mask.dtype.kind == "c":
+        # Casting a complex tensor to bool on the device discards its imaginary part.
+        mask = not_equal(mask, ndarray.from_numpy(np.array(0, dtype=mask.dtype)))
+    else:
+        mask = mask.astype(np.bool_, copy=False)
+    if x is _MISSING:
+        coords = ndarray(_where_indices(mask))
+        return tuple(coords[i] for i in range(mask.ndim))
+
+    def promotion_operand(value):
+        if isinstance(value, ndarray):
+            return value.dtype
+        return value if np.isscalar(value) else np.asarray(value).dtype
+
+    dtype = np.result_type(promotion_operand(x), promotion_operand(y))
+
+    def as_value(value):
+        if isinstance(value, ndarray):
+            return value.astype(dtype, copy=False)
+        return ndarray.from_numpy(np.asarray(value, dtype=dtype))
+
+    return ndarray(_where(mask, as_value(x), as_value(y)))

@@ -243,4 +243,10 @@ NPUArray not_equal(const NPUArray& x1, const NPUArray& x2, std::optional<py::dty
  */
 NPUArray not_equal(const NPUArray& x1, const py::object& scalar, std::optional<py::dtype> dtype = std::nullopt);
 
+/** Select from two equal-dtype inputs under a broadcast boolean mask. */
+NPUArray Where(const NPUArray& condition, const NPUArray& x, const NPUArray& y);
+
+/** Return a (rank, count) matrix of coordinates for the one-argument form. */
+NPUArray WhereIndices(const NPUArray& condition);
+
 } // namespace asnumpy

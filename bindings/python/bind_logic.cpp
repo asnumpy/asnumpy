@@ -25,6 +25,9 @@ using namespace asnumpy;
 void bind_logic(py::module_& logic) {
     logic.doc() = "logic module of asnumpy";
 
+    logic.def("where", &Where, py::arg("condition"), py::arg("x"), py::arg("y"));
+    logic.def("where_indices", &WhereIndices, py::arg("condition"));
+
     // Reduction-like operations
     logic.def("all", py::overload_cast<const NPUArray&>(&All), py::arg("x"));
     logic.def("all", py::overload_cast<const NPUArray&, const std::vector<int64_t>&, bool>(&All), py::arg("x"),
