@@ -14,9 +14,13 @@
 # limitations under the License.
 # *****************************************************************************
 
+import math
+import operator
+
 import numpy as np
 from loguru import logger
 
+from ._core.array import arange as _arange
 from ._core.array import (
     concatenate as _concatenate,
 )
@@ -166,6 +170,59 @@ def ones_like(other: ArrayLike, dtype: DTypeLike = None) -> ndarray:
 def identity(n: int, dtype: DTypeLike = None) -> ndarray:
     logger.debug(f"Creating identity array n={n}, dtype={dtype}")
     return ndarray(_identity(n, _convert_dtype(dtype)))
+
+
+def arange(start, stop=None, step=1, dtype: DTypeLike = None) -> ndarray:
+    """Return evenly spaced values in the half-open interval [start, stop).
+
+    The range length is computed from the original real scalars, before
+    casting the start and effective step to the requested dtype.
+    """
+    if stop is None:
+        start, stop = 0, start
+    values = (start, stop, step)
+    if not all(np.isscalar(x) and np.asarray(x).dtype.kind in "biuf" for x in values):
+        raise TypeError("arange requires real scalar arguments")
+    if step == 0:
+        raise ZeroDivisionError("arange: step must not be zero")
+    target = np.dtype(dtype) if dtype is not None else np.result_type(np.intp, *values)
+    if target.kind not in "iuf":
+        raise TypeError("arange requires an integer or floating-point dtype")
+    if all(isinstance(x, (int, np.integer)) for x in values):
+        start, stop, step = map(operator.index, values)
+        count = len(range(start, stop, step))
+    else:
+        # Preserve the input scalar precision when computing the length.
+        width = (stop - start) / step
+        if not math.isfinite(width):
+            raise ValueError("arange: cannot compute length")
+        count = max(0, math.ceil(width))
+        if width == 0 and start != stop and (stop > start) == (step > 0):
+            count = 1  # Positive quotient underflowed to zero.
+
+    # Generate exact indices first. Passing rounded floating-point endpoints
+    # to the kernel can change the length and lose the final element.
+    if count == 0:
+        return ndarray((0,), target)
+    # NumPy rounds the first two values to the output dtype. It computes
+    # later half-precision values in float32, including indices above 65504.
+    work = np.dtype(np.float32) if target == np.float16 else target
+    first = work.type(target.type(start))
+    second = work.type(target.type(start + step)) if count > 1 else first
+    delta = second - first if count > 1 else 1
+    if not np.isfinite(first) or not np.isfinite(delta):
+        # Multiplying a non-finite step by index zero would lose the origin.
+        prefix = asarray([first] if count == 1 else [first, second], dtype=target)
+        if count <= 2:
+            return prefix
+        tail = full((count - 2,), float(first + delta), dtype=np.float32)
+        return concatenate((prefix, tail.astype(target, copy=False)))
+    result = ndarray(_arange(count)).astype(work, copy=False)
+    if delta != 1:
+        result = result * ndarray.from_numpy(np.asarray(delta, dtype=work))
+    if first != 0:
+        result = result + ndarray.from_numpy(np.asarray(first, dtype=work))
+    return result.astype(target, copy=False)
 
 
 @logger.catch(reraise=True)

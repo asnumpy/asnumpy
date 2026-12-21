@@ -21,6 +21,7 @@
 #include <asnumpy/utils/npu_scalar.hpp>
 #include <asnumpy/utils/status_handler.hpp>
 #include <fmt/format.h>
+#include <memory>
 
 #include <aclnnop/aclnn_arange.h>
 #include <aclnnop/aclnn_eye.h>
@@ -335,6 +336,28 @@ NPUArray Linspace(const py::object& start, const py::object& end, const py::obje
 
     scalarGuard();
     LOG_INFO("aclnnLinspace completed");
+    return out;
+}
+
+NPUArray Arange(int64_t count) {
+    if (count < 0) {
+        throw std::invalid_argument("arange: negative element count");
+    }
+    NPUArray out({count}, ACL_INT64);
+    if (count == 0) {
+        return out;
+    }
+    using Scalar = std::unique_ptr<aclScalar, decltype(&aclDestroyScalar)>;
+    Scalar start(CreateScalar(int64_t{0}, ACL_INT64), aclDestroyScalar);
+    Scalar stop(CreateScalar(count, ACL_INT64), aclDestroyScalar);
+    Scalar step(CreateScalar(int64_t{1}, ACL_INT64), aclDestroyScalar);
+    uint64_t bytes = 0;
+    aclOpExecutor* executor = nullptr;
+    ACLNN_CHECK(aclnnArangeGetWorkspaceSize(start.get(), stop.get(), step.get(), out.tensorPtr, &bytes, &executor),
+                "aclnnArangeGetWorkspaceSize");
+    AclWorkspace workspace(bytes);
+    ACLNN_CHECK(aclnnArange(workspace.get(), bytes, executor, nullptr), "aclnnArange");
+    ACL_RT_CHECK(aclrtSynchronizeDevice(), "aclnnArange: aclrtSynchronizeDevice");
     return out;
 }
 

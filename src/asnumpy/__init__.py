@@ -47,6 +47,7 @@ if TYPE_CHECKING:
         ShapeLike,
     )
     from .array import (
+        arange,
         array,
         asarray,
         asnumpy,
@@ -227,6 +228,7 @@ _NUMPY_DTYPE_NAMES = {
 
 _LAZY_MAPPING = {
     # .array
+    "arange": ".array",
     "array": ".array",
     "asarray": ".array",
     "asnumpy": ".array",

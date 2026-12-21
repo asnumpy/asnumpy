@@ -35,6 +35,7 @@ void bind_array(pybind11::module_& array) {
     array.def("ones", &Ones, py::arg("shape"), py::arg("dtype"));
     array.def("ones_like", &ones_like, py::arg("other"), py::arg("dtype"));
     array.def("identity", &Identity, py::arg("n"), py::arg("dtype"));
+    array.def("arange", &Arange, py::arg("count"));
     array.def("linspace", &Linspace, py::arg("start"), py::arg("end"), py::arg("steps") = 50,
               py::arg("dtype") = py::none());
     array.def("concatenate", &Concatenate, py::arg("arrays"), py::arg("axis") = 0);

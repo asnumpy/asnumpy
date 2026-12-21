@@ -43,4 +43,7 @@ NPUArray ones_like(const NPUArray& other, py::dtype dtype);
 
 NPUArray Linspace(const py::object& start, const py::object& end, const py::object& steps, const py::object& dtype);
 
+/** Construct the integer index sequence [0, count) used by arange. */
+NPUArray Arange(int64_t count);
+
 } // namespace asnumpy
