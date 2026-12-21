@@ -178,7 +178,7 @@ if TYPE_CHECKING:
         trunc,
     )
     from .nn import softmax
-    from .sorting import sort
+    from .sorting import argmin, sort
     from .statistics import mean
     from .utils import broadcast_shape, ndarray
 
@@ -364,6 +364,7 @@ _LAZY_MAPPING = {
     # .random
     "random": ".random",
     # .sorting
+    "argmin": ".sorting",
     "sort": ".sorting",
     # .statistics
     "mean": ".statistics",

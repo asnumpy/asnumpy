@@ -27,4 +27,6 @@ namespace asnumpy {
 
 NPUArray Sort(const NPUArray& a, int axis, bool stable);
 
+/** Return the first index of the minimum along one axis as an int64 array. */
+NPUArray ArgMin(const NPUArray& a, int64_t axis, bool keepdims);
 }
