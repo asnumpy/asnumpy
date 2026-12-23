@@ -14,12 +14,15 @@
 # limitations under the License.
 # *****************************************************************************
 
+import operator
+
 import numpy as np
 from loguru import logger
 
 from ._core.array import (
     concatenate as _concatenate,
 )
+from ._core.array import diag as _diag
 from ._core.array import (
     empty as _empty,
 )
@@ -63,7 +66,7 @@ from ._core.array import (
     zeros_like as _zeros_like,
 )
 from ._types import ArrayLike, DTypeLike, ScalarLike, ShapeLike
-from .utils import _convert_dtype, _normalize_shape, ndarray
+from .utils import _convert_dtype, _ensure_ndarray, _normalize_shape, ndarray
 
 
 def _transfer_to_device(a: ArrayLike, dtype: DTypeLike, copy: bool) -> ndarray:
@@ -142,6 +145,19 @@ def empty(shape: ShapeLike, dtype: DTypeLike = None) -> ndarray:
 def empty_like(prototype: ArrayLike, dtype: DTypeLike = None) -> ndarray:
     logger.debug(f"Creating empty_like array prototype={prototype}, dtype={dtype}")
     return ndarray(_empty_like(prototype, _convert_dtype(dtype)))
+
+
+def diag(v: ArrayLike, k: int = 0) -> ndarray:
+    """Construct a matrix from a vector or copy a matrix diagonal.
+
+    Positive offsets select diagonals above the main diagonal and negative
+    offsets select diagonals below it. The result is a new device array.
+    """
+    x = _ensure_ndarray(v)
+    k = operator.index(k)
+    if x.ndim == 1 and abs(k) > 2**63 - 1 - x.shape[0]:
+        raise OverflowError("diag: output dimension overflow")
+    return ndarray(_diag(x, k))
 
 
 @logger.catch(reraise=True)

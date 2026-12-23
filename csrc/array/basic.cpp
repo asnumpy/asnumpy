@@ -20,9 +20,14 @@
 #include <asnumpy/utils/npu_array.hpp>
 #include <asnumpy/utils/npu_scalar.hpp>
 #include <asnumpy/utils/status_handler.hpp>
+#include <algorithm>
 #include <fmt/format.h>
+#include <limits>
+#include <memory>
 
 #include <aclnnop/aclnn_arange.h>
+#include <aclnnop/aclnn_copy.h>
+#include <aclnnop/aclnn_diag.h>
 #include <aclnnop/aclnn_eye.h>
 #include <aclnnop/aclnn_fill_scalar.h>
 #include <aclnnop/aclnn_linspace.h>
@@ -335,6 +340,82 @@ NPUArray Linspace(const py::object& start, const py::object& end, const py::obje
 
     scalarGuard();
     LOG_INFO("aclnnLinspace completed");
+    return out;
+}
+
+NPUArray Diag(const NPUArray& v, int64_t k) {
+    std::vector<int64_t> shape;
+    if (v.shape.size() == 1) {
+        const auto limit = std::numeric_limits<int64_t>::max() - v.shape[0];
+        if (k < -limit || k > limit) {
+            throw std::overflow_error("diag: output dimension overflow");
+        }
+        const auto side = v.shape[0] + (k < 0 ? -k : k);
+        shape = {side, side};
+    } else if (v.shape.size() == 2) {
+        // Reject out-of-range offsets before negating k (possibly INT64_MIN).
+        const auto rows = v.shape[0];
+        const auto cols = v.shape[1];
+        if (k <= -rows || k >= cols) {
+            return NPUArray({0}, v.aclDtype);
+        }
+        shape = {k < 0 ? std::min(rows + k, cols) : std::min(rows, cols - k)};
+    } else {
+        throw std::invalid_argument("diag: input must be one- or two-dimensional");
+    }
+    NPUArray out(shape, v.aclDtype);
+    if (out.tensorSize == 0) {
+        return out;
+    }
+    if (v.tensorSize == 0) {
+        const auto bytes = out.tensorSize * NPUArray::GetDataTypeSize(out.aclDtype);
+        ACL_RT_CHECK(aclrtMemset(out.device_address(), bytes, 0, bytes), "diag: clear empty diagonal");
+        return out;
+    }
+    if (v.aclDtype == ACL_COMPLEX128 || v.aclDtype == ACL_UINT16 || v.aclDtype == ACL_UINT32 ||
+        v.aclDtype == ACL_UINT64) {
+        // Use a strided byte view for dtypes that aclnnDiag cannot move.
+        // The view addresses exactly the diagonal, skipping the row padding.
+        const bool construct = v.shape.size() == 1;
+        const auto& matrix = construct ? out : v;
+        const auto& vector = construct ? v : out;
+        const auto width = NPUArray::GetDataTypeSize(v.aclDtype);
+        const auto cols = matrix.shape[1];
+        const auto offset = (k < 0 ? -k * cols : k) * width;
+        const int64_t sizes[] = {vector.shape[0], width};
+        auto view = [&](const NPUArray& x, int64_t stride, int64_t start) {
+            const int64_t strides[] = {stride, 1};
+            const int64_t storage = static_cast<int64_t>(x.tensorSize) * width;
+            auto* tensor =
+                aclCreateTensor(sizes, 2, ACL_UINT8, strides, start, ACL_FORMAT_ND, &storage, 1, x.device_address());
+            if (!tensor) {
+                throw std::runtime_error("diag: failed to create byte view");
+            }
+            return std::unique_ptr<aclTensor, decltype(&aclDestroyTensor)>(tensor, aclDestroyTensor);
+        };
+        const auto diagonal = view(matrix, (cols + 1) * width, offset);
+        const auto flat = view(vector, width, 0);
+        if (construct) {
+            const auto size = out.tensorSize * width;
+            ACL_RT_CHECK(aclrtMemset(out.device_address(), size, 0, size), "diag: clear matrix");
+        }
+        uint64_t bytes = 0;
+        aclOpExecutor* executor = nullptr;
+        ACLNN_CHECK(aclnnInplaceCopyGetWorkspaceSize(construct ? diagonal.get() : flat.get(),
+                                                     construct ? flat.get() : diagonal.get(), &bytes, &executor),
+                    "aclnnInplaceCopyGetWorkspaceSize");
+        AclWorkspace workspace(bytes);
+        ACLNN_CHECK(aclnnInplaceCopy(workspace.get(), bytes, executor, nullptr), "aclnnInplaceCopy");
+        ACL_RT_CHECK(aclrtSynchronizeDevice(), "diag: aclrtSynchronizeDevice");
+        return out;
+    }
+    uint64_t bytes = 0;
+    aclOpExecutor* executor = nullptr;
+    ACLNN_CHECK(aclnnDiagGetWorkspaceSize(v.tensorPtr, k, out.tensorPtr, &bytes, &executor),
+                "aclnnDiagGetWorkspaceSize");
+    AclWorkspace workspace(bytes);
+    ACLNN_CHECK(aclnnDiag(workspace.get(), bytes, executor, nullptr), "aclnnDiag");
+    ACL_RT_CHECK(aclrtSynchronizeDevice(), "aclnnDiag: aclrtSynchronizeDevice");
     return out;
 }
 
