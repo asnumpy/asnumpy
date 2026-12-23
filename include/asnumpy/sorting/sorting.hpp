@@ -21,10 +21,13 @@
 #include <acl/acl.h>
 #include <aclnn/aclnn_base.h>
 
+#include <optional>
 #include <utility>
 
 namespace asnumpy {
 
 NPUArray Sort(const NPUArray& a, int axis, bool stable);
 
+/** Return the int64 index output of the device sort kernel. */
+NPUArray ArgSort(const NPUArray& a, std::optional<int64_t> axis, bool stable);
 }
