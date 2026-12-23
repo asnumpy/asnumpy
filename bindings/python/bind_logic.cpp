@@ -33,6 +33,8 @@ void bind_logic(py::module_& logic) {
     logic.def("any", py::overload_cast<const NPUArray&, const std::vector<int64_t>&, bool>(&Any), py::arg("x"),
               py::arg("axis"), py::arg("keepdims") = false);
 
+    logic.def("count_nonzero", &CountNonzero, py::arg("mask"), py::arg("axes"), py::arg("keepdims"));
+
     // Finite / infinite checks
     logic.def("isfinite", &IsFinite, py::arg("x"));
     logic.def("isinf", &IsInf, py::arg("x"));

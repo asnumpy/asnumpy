@@ -66,6 +66,9 @@ NPUArray Any(const NPUArray& x);
  */
 NPUArray Any(const NPUArray& x, const std::vector<int64_t>& dim, bool keepdims);
 
+/** Sum a boolean mask over the requested axes with int64 accumulation. */
+NPUArray CountNonzero(const NPUArray& mask, const std::vector<int64_t>& axes, bool keepdims);
+
 NPUArray IsFinite(const NPUArray& x);
 NPUArray IsInf(const NPUArray& x);
 NPUArray IsNegInf(const NPUArray& x);

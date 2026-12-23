@@ -14,12 +14,17 @@
 # limitations under the License.
 # *****************************************************************************
 
+import operator
+
+import numpy as np
+
 from ._core.logic import (
     all as _all,
 )
 from ._core.logic import (
     any as _any,
 )
+from ._core.logic import count_nonzero as _count_nonzero
 from ._core.logic import (
     equal as _equal,
 )
@@ -90,6 +95,43 @@ def any(x: ArrayLike, axis: AxisLike = None, keepdims: bool = False) -> ndarray:
     if axes is None:
         return ndarray(_any(x))
     return ndarray(_any(x, axes, keepdims))
+
+
+def count_nonzero(
+    a: ArrayLike, axis: int | tuple[int, ...] | None = None, *, keepdims: bool = False
+) -> ndarray | int | np.intp:
+    """Count truthy elements over all axes or a specified set of axes.
+
+    Arrays stay on the device. Only a final scalar count is read back.
+    """
+    x = _ensure_ndarray(a)
+    if axis is None:
+        axes = tuple(range(x.ndim))
+    elif isinstance(axis, tuple):
+        axes = tuple(operator.index(i) for i in axis)
+    else:
+        dim = operator.index(axis)
+        axes = () if x.ndim == 0 and dim in (0, -1) else (dim,)
+    for dim in axes:
+        if not -x.ndim <= dim < x.ndim:
+            raise np.exceptions.AxisError(dim, ndim=x.ndim)
+
+    if 0 in x.shape:
+        # Avoid broadcasting a complex scalar into an empty dimension.
+        mask = ndarray(x.shape, np.dtype(bool))
+    elif x.dtype.kind == "c":
+        # A cast to bool can discard a nonzero imaginary component.
+        mask = not_equal(x, ndarray.from_numpy(np.array(0, dtype=x.dtype)))
+    else:
+        mask = x.astype(np.bool_, copy=False)
+    if axes:
+        result = ndarray(_count_nonzero(mask, axes, keepdims))
+    else:
+        result = mask.astype(np.intp)
+    if result.ndim:
+        return result
+    scalar = result.to_numpy()[()]
+    return int(scalar) if axis is None and not keepdims else np.intp(scalar)
 
 
 # ---------- Unary is-checks ----------

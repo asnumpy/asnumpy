@@ -20,6 +20,7 @@
 #include <asnumpy/utils/shape_check.hpp>
 #include <asnumpy/utils/status_handler.hpp>
 #include <fmt/core.h>
+#include <memory>
 #include <stdexcept>
 
 #include <aclnnop/aclnn_all.h>
@@ -44,6 +45,7 @@
 #include <aclnnop/aclnn_lt_tensor.h>
 #include <aclnnop/aclnn_ne_scalar.h>
 #include <aclnnop/aclnn_ne_tensor.h>
+#include <aclnnop/aclnn_reduce_sum.h>
 
 namespace asnumpy {
 
@@ -225,6 +227,43 @@ NPUArray Any(const NPUArray& x, const std::vector<int64_t>& dim, bool keepdims) 
     aclDestroyIntArray(aclDim);
 
     LOG_INFO("aclnnAny completed");
+    return result;
+}
+
+NPUArray CountNonzero(const NPUArray& mask, const std::vector<int64_t>& axes, bool keepdims) {
+    if (mask.aclDtype != ACL_BOOL || axes.empty()) {
+        throw std::invalid_argument("count_nonzero: expected a boolean mask and at least one axis");
+    }
+    auto dims = detail::NormalizeAxes(axes, mask.shape.size(), "count_nonzero");
+    auto shape = mask.shape;
+    for (auto it = dims.rbegin(); it != dims.rend(); ++it) {
+        if (keepdims) {
+            shape[*it] = 1;
+        } else {
+            shape.erase(shape.begin() + *it);
+        }
+    }
+    NPUArray result(shape, ACL_INT64);
+    if (mask.tensorSize == 0) {
+        if (result.tensorSize) {
+            const auto bytes = result.tensorSize * sizeof(int64_t);
+            ACL_RT_CHECK(aclrtMemset(result.device_address(), bytes, 0, bytes), "count_nonzero: clear counts");
+        }
+        return result;
+    }
+    std::unique_ptr<aclIntArray, decltype(&aclDestroyIntArray)> desc(aclCreateIntArray(dims.data(), dims.size()),
+                                                                     aclDestroyIntArray);
+    if (!desc) {
+        throw std::runtime_error("count_nonzero: failed to create reduction axes");
+    }
+    uint64_t bytes = 0;
+    aclOpExecutor* executor = nullptr;
+    ACLNN_CHECK(aclnnReduceSumGetWorkspaceSize(mask.tensorPtr, desc.get(), keepdims, ACL_INT64, result.tensorPtr,
+                                               &bytes, &executor),
+                "aclnnReduceSumGetWorkspaceSize");
+    AclWorkspace workspace(bytes);
+    ACLNN_CHECK(aclnnReduceSum(workspace.get(), bytes, executor, nullptr), "aclnnReduceSum");
+    ACL_RT_CHECK(aclrtSynchronizeDevice(), "count_nonzero: aclrtSynchronizeDevice");
     return result;
 }
 

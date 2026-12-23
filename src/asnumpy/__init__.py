@@ -74,6 +74,7 @@ if TYPE_CHECKING:
     from .logic import (
         all,
         any,
+        count_nonzero,
         equal,
         greater,
         greater_equal,
@@ -260,6 +261,7 @@ _LAZY_MAPPING = {
     # .logic
     "all": ".logic",
     "any": ".logic",
+    "count_nonzero": ".logic",
     "equal": ".logic",
     "greater": ".logic",
     "greater_equal": ".logic",
