@@ -257,6 +257,22 @@ NPUArray IsInf(const NPUArray& x) {
         "IsInf", "aclnnIsInf");
 }
 
+/// A NaN in either component makes a complex value unequal to itself.
+NPUArray IsNan(const NPUArray& x) {
+    if (!x.tensorSize) {
+        return NPUArray(x.shape, ACL_BOOL);
+    }
+    if (x.aclDtype == ACL_FLOAT16 || x.aclDtype == ACL_FLOAT || x.aclDtype == ACL_DOUBLE ||
+        x.aclDtype == ACL_COMPLEX64 || x.aclDtype == ACL_COMPLEX128) {
+        return not_equal(x, x);
+    }
+    // Integers and booleans cannot represent a NaN.
+    NPUArray out(x.shape, ACL_BOOL);
+    const auto bytes = out.tensorSize * NPUArray::GetDataTypeSize(ACL_BOOL);
+    ACL_RT_CHECK(aclrtMemset(out.device_address(), bytes, 0, bytes), "isnan: clear output");
+    return out;
+}
+
 /// Test element-wise for negative infinity (-inf).
 NPUArray IsNegInf(const NPUArray& x) {
     py::dtype dtype = NPUArray::GetPyDtype(ACL_BOOL);

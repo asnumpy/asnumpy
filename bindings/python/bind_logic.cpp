@@ -36,6 +36,7 @@ void bind_logic(py::module_& logic) {
     // Finite / infinite checks
     logic.def("isfinite", &IsFinite, py::arg("x"));
     logic.def("isinf", &IsInf, py::arg("x"));
+    logic.def("isnan", &IsNan, py::arg("x"));
     logic.def("isneginf", &IsNegInf, py::arg("x"));
     logic.def("isposinf", &IsPosInf, py::arg("x"));
 

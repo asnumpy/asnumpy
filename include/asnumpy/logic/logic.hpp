@@ -68,6 +68,7 @@ NPUArray Any(const NPUArray& x, const std::vector<int64_t>& dim, bool keepdims);
 
 NPUArray IsFinite(const NPUArray& x);
 NPUArray IsInf(const NPUArray& x);
+NPUArray IsNan(const NPUArray& x);
 NPUArray IsNegInf(const NPUArray& x);
 NPUArray IsPosInf(const NPUArray& x);
 NPUArray LogicalAnd(const NPUArray& x, const NPUArray& y);

@@ -35,6 +35,7 @@ from ._core.logic import (
 from ._core.logic import (
     isinf as _isinf,
 )
+from ._core.logic import isnan as _isnan
 from ._core.logic import (
     isneginf as _isneginf,
 )
@@ -107,6 +108,17 @@ isfinite = _create_ufunc(
     (("f->?", _isfinite, False), ("e->?", _isfinite, False), ("d->?", _isfinite, False)),
     fallback=lambda x, dtype=None: _is_check_fallback("isfinite", _isfinite, x, dtype),
     doc="Test element-wise for finiteness (not infinity and not Not a Number).",
+)
+
+
+def _isnan_loop(x: ArrayLike, dtype=None) -> ndarray:
+    return ndarray(_isnan(_ensure_ndarray(x)))
+
+
+isnan = _create_ufunc(
+    "isnan",
+    tuple((f"{code}->?", _isnan_loop) for code in "?bBhHiIlLefdFD"),
+    doc="Test for NaN element-wise, including either component of complex values.",
 )
 
 
