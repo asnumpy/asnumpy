@@ -161,6 +161,17 @@ class ndarray(_ndarray):
 
         return absolute(self)  # type: ignore[no-any-return]
 
+    def __invert__(self) -> "ndarray":
+        """Invert a boolean mask without moving its contents to the host."""
+        if self.dtype.kind != "b":
+            # Integer inversion requires a bitwise kernel, not logical_not.
+            raise TypeError(f"~ requires a boolean array, got {self.dtype}")
+        if self.nbytes == 0:
+            return ndarray(self.shape, self.dtype)
+        from .logic import logical_not
+
+        return logical_not(self)
+
     __array_priority__ = 100.0
 
     def __array_ufunc__(self, ufunc_obj, method, *inputs, **kwargs):
