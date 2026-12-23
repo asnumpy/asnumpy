@@ -41,6 +41,21 @@ void bind_utils(pybind11::module_& utils) {
              }),
              py::arg("other"), py::kw_only(), py::arg("_move"),
              "Internal consuming constructor; the source must not be used afterwards")
+        .def(
+            "__bool__",
+            [](const NPUArray& self) {
+                if (self.tensorSize == 0) {
+                    throw std::invalid_argument("The truth value of an empty array is ambiguous");
+                }
+                if (self.tensorSize != 1) {
+                    throw std::invalid_argument("The truth value of an array with more than one element is ambiguous. "
+                                                "Use a.any() or a.all()");
+                }
+                // Python needs a host bool. Read only the single element and
+                // let its NumPy dtype handle NaNs, complex values and signed zero.
+                return py::bool_(self.ToNumpy());
+            },
+            "Return the truth value of a single-element array.")
         .def("to_numpy", &NPUArray::ToNumpy)
         .def_static("from_numpy", &NPUArray::FromNumpy, py::arg("host_data"))
         .def(
