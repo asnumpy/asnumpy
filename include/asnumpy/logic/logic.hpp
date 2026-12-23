@@ -22,6 +22,9 @@
 
 namespace asnumpy {
 
+/** Return one int64 coordinate vector per input dimension. */
+std::vector<NPUArray> Nonzero(const NPUArray& mask);
+
 /**
  * @brief Reduce array by logical AND operation over all elements.
  *

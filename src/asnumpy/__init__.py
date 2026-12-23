@@ -87,6 +87,7 @@ if TYPE_CHECKING:
         logical_not,
         logical_or,
         logical_xor,
+        nonzero,
         not_equal,
     )
     from .math import (
@@ -273,6 +274,7 @@ _LAZY_MAPPING = {
     "logical_not": ".logic",
     "logical_or": ".logic",
     "logical_xor": ".logic",
+    "nonzero": ".logic",
     "not_equal": ".logic",
     # .math
     "absolute": ".math",

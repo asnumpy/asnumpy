@@ -14,6 +14,8 @@
 # limitations under the License.
 # *****************************************************************************
 
+import numpy as np
+
 from ._core.logic import (
     all as _all,
 )
@@ -59,6 +61,7 @@ from ._core.logic import (
 from ._core.logic import (
     logical_xor as _logical_xor,
 )
+from ._core.logic import nonzero as _nonzero
 from ._core.logic import (
     not_equal as _not_equal,
 )
@@ -74,6 +77,22 @@ def _normalize_axis_arg(axis: AxisLike) -> list[int] | None:
     if isinstance(axis, int):
         return [axis]
     return list(axis)
+
+
+def nonzero(a: ArrayLike) -> tuple[ndarray, ...]:
+    """Return one device index array per dimension in row-major order."""
+    x = _ensure_ndarray(a)
+    if x.ndim == 0:
+        raise ValueError("Calling nonzero on 0d arrays is not allowed")
+    if 0 in x.shape:
+        # Avoid broadcasting a complex scalar into an empty dimension.
+        mask = ndarray(x.shape, np.dtype(bool))
+    elif x.dtype.kind == "c":
+        # Casting to bool can discard a nonzero imaginary component.
+        mask = not_equal(x, ndarray.from_numpy(np.array(0, dtype=x.dtype)))
+    else:
+        mask = x.astype(np.bool_, copy=False)
+    return tuple(ndarray(coord) for coord in _nonzero(mask))
 
 
 def all(x: ArrayLike, axis: AxisLike = None, keepdims: bool = False) -> ndarray:

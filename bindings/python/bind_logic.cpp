@@ -25,6 +25,8 @@ using namespace asnumpy;
 void bind_logic(py::module_& logic) {
     logic.doc() = "logic module of asnumpy";
 
+    logic.def("nonzero", &Nonzero, py::arg("mask"));
+
     // Reduction-like operations
     logic.def("all", py::overload_cast<const NPUArray&>(&All), py::arg("x"));
     logic.def("all", py::overload_cast<const NPUArray&, const std::vector<int64_t>&, bool>(&All), py::arg("x"),
