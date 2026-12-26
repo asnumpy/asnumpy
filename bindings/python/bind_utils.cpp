@@ -68,6 +68,7 @@ void bind_utils(pybind11::module_& utils) {
                                [](const NPUArray& self) { return NPUArray::GetDataTypeSize(self.aclDtype); })
         .def_property_readonly(
             "nbytes", [](const NPUArray& self) { return self.tensorSize * NPUArray::GetDataTypeSize(self.aclDtype); })
+        .def("_slice", &NPUArray::Slice, py::arg("axes"))
         .def_property_readonly("strides", [](const NPUArray& self) {
             auto itemsize = NPUArray::GetDataTypeSize(self.aclDtype);
             py::tuple byte_strides(self.strides.size());

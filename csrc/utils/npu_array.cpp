@@ -16,11 +16,14 @@
 
 #include <asnumpy/dtypes/dtype_table.hpp>
 #include <asnumpy/utils/acl_resource.hpp>
+#include <asnumpy/utils/device_memory_pool.hpp>
 #include <asnumpy/utils/npu_array.hpp>
 #include <asnumpy/utils/status_handler.hpp>
-#include <asnumpy/utils/device_memory_pool.hpp>
+#include <aclnnop/aclnn_copy.h>
+#include <aclnnop/aclnn_flip.h>
 #include <aclnnop/aclnn_permute.h>
 #include <cstddef>
+#include <memory>
 
 namespace {
 
@@ -709,4 +712,127 @@ std::vector<int64_t> GetBroadcastShape(const NPUArray& a, const NPUArray& b) {
     }
 
     return result;
+}
+
+namespace {
+
+void CopySlice(aclTensor* src, aclTensor* dst, const std::vector<int64_t>& reverse) {
+    uint64_t bytes = 0;
+    aclOpExecutor* executor = nullptr;
+    if (reverse.empty()) {
+        ACLNN_CHECK(aclnnInplaceCopyGetWorkspaceSize(dst, src, &bytes, &executor), "aclnnInplaceCopyGetWorkspaceSize");
+        asnumpy::AclWorkspace workspace(bytes);
+        ACLNN_CHECK(aclnnInplaceCopy(workspace.get(), bytes, executor, nullptr), "aclnnInplaceCopy");
+        ACL_RT_CHECK(aclrtSynchronizeDevice(), "slice: copy");
+    } else {
+        std::unique_ptr<aclIntArray, decltype(&aclDestroyIntArray)> dims(
+            aclCreateIntArray(reverse.data(), reverse.size()), aclDestroyIntArray);
+        if (!dims) {
+            throw std::runtime_error("slice: failed to create flip axes");
+        }
+        ACLNN_CHECK(aclnnFlipGetWorkspaceSize(src, dims.get(), dst, &bytes, &executor), "aclnnFlipGetWorkspaceSize");
+        asnumpy::AclWorkspace workspace(bytes);
+        ACLNN_CHECK(aclnnFlip(workspace.get(), bytes, executor, nullptr), "aclnnFlip");
+        ACL_RT_CHECK(aclrtSynchronizeDevice(), "slice: flip");
+    }
+}
+
+} // namespace
+
+NPUArray NPUArray::Slice(const std::vector<std::array<int64_t, 3>>& axes) const {
+    if (axes.size() != shape.size()) {
+        throw std::invalid_argument("slice: one specification required per axis");
+    }
+    std::vector<int64_t> sizes, steps, reverse;
+    int64_t offset = 0;
+    for (size_t i = 0; i < axes.size(); ++i) {
+        auto [start, step, count] = axes[i];
+        if (count < 0 || (!step && count != 1) || (count && (start < 0 || start >= shape[i]))) {
+            throw std::invalid_argument("slice: invalid start or length");
+        }
+        if (count <= 1 && step) {
+            step = 1;
+        }
+        if (count > 1) {
+            // Check endpoints by division before multiplying an untrusted stride.
+            if (step > (shape[i] - 1 - start) / (count - 1) || step < -(start / (count - 1))) {
+                throw std::invalid_argument("slice: endpoint out of bounds");
+            }
+            if (step < 0) {
+                start += (count - 1) * step;
+                step = -step;
+                reverse.push_back(static_cast<int64_t>(sizes.size()));
+            }
+        }
+        if (count) {
+            offset += CheckedMul(start, strides[i]);
+        }
+        if (step) {
+            sizes.push_back(count);
+            steps.push_back(CheckedMul(step, strides[i]));
+        }
+    }
+    if (GetShapeSize(sizes) == 0) {
+        return NPUArray(sizes, aclDtype);
+    }
+    const auto width = GetDataTypeSize(aclDtype);
+    // Contiguous selections can still share the parent allocation.
+    int64_t pitch = 1;
+    bool contiguous = reverse.empty();
+    for (size_t i = sizes.size(); i-- > 0 && contiguous;) {
+        contiguous = sizes[i] == 1 || steps[i] == pitch;
+        pitch = CheckedMul(pitch, sizes[i]);
+    }
+    if (contiguous) {
+        return NPUArray(*this, sizes, byteOffset + CheckedMul(offset, width));
+    }
+    NPUArray out(sizes, aclDtype);
+    // View each element as a row of bytes. This keeps doubles, complex
+    // values and wide unsigned integers bit-exact on both kernel paths.
+    for (auto& stride : steps) {
+        stride = CheckedMul(stride, width);
+    }
+    sizes.push_back(width);
+    steps.push_back(1);
+    // Flip accepts at most eight dimensions, including the byte axis.
+    // Split only excess leading dimensions into separate device operations.
+    constexpr size_t maxRank = 8;
+    const auto outer = sizes.size() > maxRank ? sizes.size() - maxRank : 0;
+    const auto rank = sizes.size() - outer;
+    std::vector<int64_t> innerReverse;
+    for (auto axis : reverse) {
+        if (axis >= static_cast<int64_t>(outer)) {
+            innerReverse.push_back(axis - static_cast<int64_t>(outer));
+        }
+    }
+    auto view = [&](const NPUArray& array, const std::vector<int64_t>& pitches, int64_t start) {
+        const auto storage = CheckedMul(array.tensorSize, width);
+        auto* desc = aclCreateTensor(sizes.data() + outer, rank, ACL_UINT8, pitches.data() + outer, start,
+                                     ACL_FORMAT_ND, &storage, 1, array.device_address());
+        if (!desc) {
+            throw std::runtime_error("slice: failed to create a byte view");
+        }
+        return std::unique_ptr<aclTensor, decltype(&aclDestroyTensor)>(desc, aclDestroyTensor);
+    };
+    auto dense = out.strides;
+    for (auto& stride : dense) {
+        stride = CheckedMul(stride, width);
+    }
+    dense.push_back(1);
+    const auto blockBytes = CheckedMul(sizes[outer], dense[outer]);
+    const auto totalBytes = CheckedMul(out.tensorSize, width);
+    for (int64_t dstOffset = 0; dstOffset < totalBytes; dstOffset += blockBytes) {
+        int64_t srcOffset = CheckedMul(offset, width);
+        for (size_t i = 0; i < outer; ++i) {
+            auto index = (dstOffset / dense[i]) % sizes[i];
+            if (std::find(reverse.begin(), reverse.end(), i) != reverse.end()) {
+                index = sizes[i] - 1 - index;
+            }
+            srcOffset += CheckedMul(index, steps[i]);
+        }
+        const auto src = view(*this, steps, srcOffset);
+        const auto dst = view(out, dense, dstOffset);
+        CopySlice(src.get(), dst.get(), innerReverse);
+    }
+    return out;
 }

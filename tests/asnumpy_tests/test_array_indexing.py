@@ -14,7 +14,7 @@
 # limitations under the License.
 # *****************************************************************************
 
-"""Basic integer indexing tests."""
+"""Basic integer and slice indexing tests."""
 
 import numpy
 import pytest
@@ -91,10 +91,8 @@ def test_getitem_too_many_indices_raises():
         a[0, 0]
 
 
-def test_getitem_slice_rejected():
-    """Slices are not supported yet; they must raise, not mis-index."""
+def test_getitem_slice_prefix():
     import asnumpy as ap
 
     a = ap.ndarray.from_numpy(numpy.array([1, 2, 3], dtype=numpy.float32))
-    with pytest.raises(TypeError):
-        a[0:2]
+    numpy.testing.assert_array_equal(a[0:2].to_numpy(), [1, 2])

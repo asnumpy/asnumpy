@@ -335,20 +335,49 @@ class ndarray(_ndarray):
         return _squeeze_fn(self, axis)
 
     def __getitem__(self, key) -> "ndarray":
-        """Index the array with integer indices over the leading axes.
+        """Index with integers, slices and one optional ellipsis.
 
-        Supports ``a[i]`` and ``a[i, j]`` with NumPy's negative-index wrapping.
-        Slices and index arrays are not supported yet and raise TypeError.
+        Reversed and strided results are materialized on the device so that
+        subsequent operations can continue to assume C-contiguous storage.
         """
-        # Validate here rather than in C++: the module's exception translator
-        # maps every std::runtime_error (which pybind11's py::type_error derives
-        # from) to RuntimeError, so a TypeError raised in the binding would
-        # reach Python as RuntimeError.
         items = key if isinstance(key, tuple) else (key,)
+        ellipses = sum(item is Ellipsis for item in items)
+        if ellipses > 1:
+            raise IndexError("an index can only have a single ellipsis")
+        if len(items) - ellipses > self.ndim:
+            raise IndexError(f"too many indices for array of dimension {self.ndim}")
         for item in items:
-            if isinstance(item, bool) or not isinstance(item, (int, np.integer)):
-                raise TypeError(f"only integer indices are supported, got {type(item).__name__}")
-        return ndarray(super().__getitem__(key))
+            if item is not Ellipsis and (
+                isinstance(item, bool) or not isinstance(item, (int, np.integer, slice))
+            ):
+                raise TypeError(f"unsupported index type: {type(item).__name__}")
+        if not ellipses and not any(isinstance(i, slice) for i in items):
+            # Preserve the existing zero-copy path for leading integer indices.
+            return ndarray(super().__getitem__(tuple(operator.index(i) for i in items)))
+
+        missing = self.ndim - len(items) + ellipses
+        if ellipses:
+            pos = next(i for i, item in enumerate(items) if item is Ellipsis)
+            items = items[:pos] + (slice(None),) * missing + items[pos + 1 :]
+        else:
+            items += (slice(None),) * missing
+
+        axes = []
+        for axis, (item, size) in enumerate(zip(items, self.shape, strict=True)):
+            if isinstance(item, slice):
+                start, stop, step = item.indices(size)
+                length = len(range(start, stop, step))
+                # A huge step may exceed int64 but is irrelevant for 0 or 1 elements.
+                axes.append((start, step if length > 1 else 1, length))
+            else:
+                index = operator.index(item)
+                if not -size <= index < size:
+                    raise IndexError(
+                        f"index {index} is out of bounds for axis {axis} with size {size}"
+                    )
+                # Zero step marks a fixed axis, removed from the output.
+                axes.append((index % size, 0, 1))
+        return ndarray(super()._slice(axes))
 
 
 @logger.catch(reraise=True)

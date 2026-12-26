@@ -19,6 +19,7 @@
 #include <acl/acl.h>
 #include <aclnn/aclnn_base.h>
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <fmt/core.h>
 #include <iostream>
@@ -79,7 +80,7 @@ class NPUArray {
     /**
      * @brief Byte offset of this array's first element within `buffer`.
      *
-     * Nonzero only for views produced by Reshape/Flatten/Ravel/GetItem, all of
+     * Nonzero only for views produced by Reshape/Flatten/Ravel/GetItem/Slice, all of
      * which select a C-contiguous region and so keep every downstream
      * assumption (dense, contiguous) intact.
      */
@@ -149,6 +150,9 @@ class NPUArray {
      * @return py::array Returned NumPy array
      */
     py::array ToNumpy() const;
+
+    /** Normalized (start, step, count) per axis. A zero step fixes one index. */
+    NPUArray Slice(const std::vector<std::array<int64_t, 3>>& axes) const;
 
     /**
      * @brief Create a view
